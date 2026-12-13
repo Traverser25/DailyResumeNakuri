@@ -644,6 +644,7 @@ input[type=range] { flex: 1; accent-color: var(--accent); height: 4px }
         <div class="radio-group" id="provider-group">
           <label class="radio-opt sel"><input type="radio" name="provider" value="openrouter" checked><div><span>OpenRouter</span><small>All models, one key</small></div></label>
           <label class="radio-opt"><input type="radio" name="provider" value="openai"><div><span>OpenAI direct</span><small>GPT-4o / mini</small></div></label>
+          <label class="radio-opt"><input type="radio" name="provider" value="gemini"><div><span>Google Gemini</span><small>AI Studio key, free tier</small></div></label>
         </div>
       </div>
       <div class="field"><div class="label">Model</div><select id="model-select"></select></div>
@@ -856,7 +857,13 @@ const MODELS = {
     {v:'gpt-4o-mini', l:'gpt-4o-mini — cheapest'},
     {v:'gpt-4o',      l:'gpt-4o'},
   ],
+  gemini: [
+    {v:'gemini-2.5-flash',      l:'gemini-2.5-flash (free tier)'},
+    {v:'gemini-2.5-flash-lite', l:'gemini-2.5-flash-lite (cheapest)'},
+    {v:'gemini-2.5-pro',        l:'gemini-2.5-pro'},
+  ],
 };
+const KEY_ENV = {openrouter: 'OPENROUTER_API_KEY', openai: 'OPEN_API_KEY', gemini: 'GEMINI_API_KEY'};
 
 // ── Navigation ──────────────────────────────────────────────────────────────
 function goTo(n) {
@@ -1111,7 +1118,7 @@ function reloadModels() {
     const o = document.createElement('option');
     o.value = m.v; o.textContent = m.l; sel.appendChild(o);
   });
-  const envKey = prov === 'openrouter' ? 'OPENROUTER_API_KEY' : 'OPEN_API_KEY';
+  const envKey = KEY_ENV[prov];
   document.getElementById('key-lbl').innerHTML =
     'API Key &nbsp;<span style="font-weight:400;color:var(--fg-m)">(' + envKey + ' &mdash; saved to .env)</span>';
 }
@@ -1236,7 +1243,7 @@ document.getElementById('btn-save').addEventListener('click', async () => {
   const queries = (qMap[role]||qMap.backend).map(([kw,lt]) => ({keyword:kw, location: lt==='{l}' ? pLoc : lt}));
 
   const env_vars = {};
-  if (apiKey) env_vars[provider==='openrouter' ? 'OPENROUTER_API_KEY' : 'OPEN_API_KEY'] = apiKey;
+  if (apiKey) env_vars[KEY_ENV[provider]] = apiKey;
   if (tgToken) env_vars['TELEGRAM_BOT_TOKEN'] = tgToken;
   if (tgChat)  env_vars['TELEGRAM_CHAT_ID']   = tgChat;
 
@@ -1305,7 +1312,7 @@ fetch(API + '/api/config')
 
     // AI key already in .env → show badge, keep input but collapse it
     if (env.has_ai_key) {
-      const label = {openrouter: 'OpenRouter', openai: 'OpenAI'}[env.ai_key_provider] || 'AI';
+      const label = {openrouter: 'OpenRouter', openai: 'OpenAI', gemini: 'Gemini'}[env.ai_key_provider] || 'AI';
       document.getElementById('key-found-text').textContent = label + ' key already set in .env';
       document.getElementById('key-found-badge').hidden = false;
     }
@@ -1447,10 +1454,11 @@ class _Handler(BaseHTTPRequestHandler):
 
         has_or  = bool(os.getenv('OPENROUTER_API_KEY'))
         has_oai = bool(os.getenv('OPEN_API_KEY'))
+        has_gem = bool(os.getenv('GEMINI_API_KEY') or os.getenv('GOOGLE_API_KEY'))
         data['_env'] = {
             'has_credentials': bool(os.getenv('NAUKRI_USERNAME')) and bool(os.getenv('PASSWORD')),
-            'has_ai_key':      has_or or has_oai,
-            'ai_key_provider': 'openrouter' if has_or else ('openai' if has_oai else ''),
+            'has_ai_key':      has_or or has_oai or has_gem,
+            'ai_key_provider': 'openrouter' if has_or else ('openai' if has_oai else ('gemini' if has_gem else '')),
             'cwd':             str(Path.cwd()),
             'python':          sys.executable,
         }

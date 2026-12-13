@@ -152,6 +152,17 @@ class ConfigManager:
             self._config = self.load()
         return self._config
 
+    def save_session(self, cookies) -> None:
+        """Store nauk_at / nauk_rt from a cookie jar so the next run resumes without a login."""
+        nauk_at, nauk_rt = cookies.get("nauk_at"), cookies.get("nauk_rt")
+        if not nauk_at:
+            return
+        session = self.config.setdefault("session", {})
+        session["nauk_at"] = str(nauk_at)
+        if nauk_rt:
+            session["nauk_rt"] = str(nauk_rt)
+        self.save(self.config)
+
     # ── veto.json ─────────────────────────────────────────────────────────────
 
     def load_veto(self) -> dict:
@@ -225,13 +236,20 @@ class ConfigManager:
     # ── AI provider helpers ───────────────────────────────────────────────────
 
     def get_ai_url(self) -> str:
-        if self.config["ai"].get("provider") == "openrouter":
+        provider = self.config["ai"].get("provider")
+        if provider == "openrouter":
             return "https://openrouter.ai/api/v1/chat/completions"
+        if provider in ("gemini", "google"):
+            # Google AI Studio's OpenAI-compatible endpoint
+            return "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
         return "https://api.openai.com/v1/chat/completions"
 
     def get_ai_key(self) -> str:
-        if self.config["ai"].get("provider") == "openrouter":
+        provider = self.config["ai"].get("provider")
+        if provider == "openrouter":
             return os.getenv("OPENROUTER_API_KEY", "")
+        if provider in ("gemini", "google"):
+            return os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY", "")
         return os.getenv("OPEN_API_KEY", "")
 
     def get_ai_headers(self) -> dict:

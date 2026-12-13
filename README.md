@@ -7,7 +7,7 @@
 One of the few fully working Naukri.com API clients — Selenium-free, with an AI-powered automated job application agent.  
 Login, search, score, and apply — all without touching a browser.
 
-**Status:** 🟢 Working — last tested November 2026  
+**Status:** 🟢 Working — last tested December 2026  
 **Latest fix:** Decoded Naukri's BotGuard `vid` header; login now works reliably without any browser session.
 
 ## ✨ Features
@@ -54,6 +54,8 @@ PASSWORD=your_naukri_password
 OPENROUTER_API_KEY=sk-or-...
 # or for OpenAI direct:
 OPEN_API_KEY=sk-...
+# or for Google Gemini:
+GEMINI_API_KEY=...
 
 # Telegram alerts — optional
 TELEGRAM_BOT_TOKEN=123456:ABC-DEF...
@@ -180,6 +182,9 @@ When an API key is set, each job is scored 0–100 by the LLM before applying. J
 |---|---|
 | OpenRouter — recommended, access to all models | `OPENROUTER_API_KEY` |
 | OpenAI direct | `OPEN_API_KEY` |
+| Google Gemini (AI Studio, free tier) — set `"provider": "gemini"`, e.g. `"model": "gemini-2.5-flash"` | `GEMINI_API_KEY` |
+
+Rate limits (429), overloaded servers (5xx) and timeouts are retried up to 3 times. Jobs whose batch still fails get scored again on the next run instead of being cached as 0.
 
 ## 🧠 AI Questionnaire Answerer
 

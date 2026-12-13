@@ -1,3 +1,5 @@
+import base64
+import json
 import logging
 import os
 import random
@@ -117,8 +119,9 @@ class NaukriLoginClient:
             nauk_rt:  Value of the nauk_rt cookie (refresh token, optional).
         """
         client = cls.__new__(cls)
-        client.username = ""
-        client.password = ""
+        # Credentials from .env (if any) let login() refresh the session once the cookies expire.
+        client.username = os.getenv("NAUKRI_USERNAME", "")
+        client.password = os.getenv("PASSWORD", "")
         client.session = build_session()
         client.profile_id = None
         client.cache = {}
@@ -400,7 +403,14 @@ class NaukriLoginClient:
             return self.profile_id
 
         res = self._fetch_dashboard()
-        data = res.json()
+        if res.status_code in (401, 403):
+            raise NaukriAuthError(f"Dashboard rejected the session ({res.status_code})")
+        if not res.ok:
+            raise NaukriParseError(f"Dashboard failed: {res.status_code}")
+        try:
+            data = res.json()
+        except ValueError as exc:
+            raise NaukriParseError(f"Dashboard returned invalid JSON: {res.text[:200]}") from exc
 
         pid = data.get("profileId") or data.get("dashBoard", {}).get("profileId")
         if not pid:
@@ -408,6 +418,34 @@ class NaukriLoginClient:
 
         self.profile_id = pid
         return pid
+
+    def token_expires_at(self) -> float | None:
+        """Expiry (unix seconds) from the nauk_at JWT, or None if it can't be read."""
+        token = self.naukri_session.bearer_token if self.naukri_session else ""
+        parts = (token or "").split(".")
+        if len(parts) != 3:
+            return None
+        try:
+            payload = json.loads(base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4)))
+            return float(payload["exp"])
+        except (ValueError, KeyError, TypeError):
+            return None
+
+    def is_token_expired(self, buffer_seconds: int = 120) -> bool:
+        """True when there is no token or it expires within buffer_seconds. Unknown expiry counts as valid."""
+        if not self.naukri_session or not self.naukri_session.bearer_token:
+            return True
+        exp = self.token_expires_at()
+        return exp is not None and time.time() >= exp - buffer_seconds
+
+    def is_authenticated(self) -> bool:
+        """Check the session against Naukri (one dashboard call), not just the token's expiry."""
+        if self.is_token_expired():
+            return False
+        try:
+            return bool(self.fetch_profile_id())
+        except (NaukriAuthError, NaukriParseError):
+            return False
 
     # ------------------------------------------------------------------
     # File validation / resume upload

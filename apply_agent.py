@@ -23,8 +23,9 @@ from colorama import Fore, Style, init
 from dotenv import load_dotenv
 
 from src.client.job_classifier import JobFilterPipeline2
-from src.client.naukri_client import NaukriLoginClient
 from src.client.job_client import NaukriJobClient
+from src.client.session_manager import get_client, relogin
+from src.exceptions.exceptions import NaukriAuthError
 from src.utils.config_manager import ConfigManager, CONFIG_PATH
 from src.utils.dbhandler import AppliedJobsDB
 
@@ -360,7 +361,8 @@ def _fetch_jobs(jc: NaukriJobClient, config: dict) -> list:
     for q in queries:
         for page in range(1, pages + 1):
             try:
-                jobs     = jc.search_jobs(q["keyword"], q.get("location",""), exp, job_age, page)
+                jobs     = jc.search_jobs(q["keyword"], q.get("location", ""), page=page,
+                                          job_age=job_age, experience=exp)
                 new_jobs = [j for j in jobs if j.job_id not in seen and not seen.add(j.job_id)]
                 all_jobs.extend(new_jobs)
                 _print_fetch_row(q["keyword"], q.get("location",""), exp, page, len(jobs), len(new_jobs))
@@ -397,22 +399,16 @@ def run_agent(cfg: ConfigManager, db: AppliedJobsDB) -> dict:
 
     # ── Login ─────────────────────────────────────────────────────────────────
     _section("logging in to naukri")
-    session = config.get("session", {})
-    nauk_at = session.get("nauk_at", "")
-
-    if nauk_at:
-        client = NaukriLoginClient.from_browser_cookies(nauk_at, session.get("nauk_rt",""))
+    try:
+        client, how = get_client(cfg)
+    except NaukriAuthError as e:
+        print(f"  {Fore.RED}{e}{Style.RESET_ALL}")
+        print(f"  Add NAUKRI_USERNAME and PASSWORD to .env, or run --setup.")
+        sys.exit(1)
+    if how == "resumed":
         print(f"  {Fore.GREEN}Resumed session from stored cookies{Style.RESET_ALL}")
     else:
-        username = os.getenv("NAUKRI_USERNAME", "")
-        password = os.getenv("PASSWORD", "")
-        if not username or not password:
-            print(f"  {Fore.RED}No credentials found.{Style.RESET_ALL}")
-            print(f"  Add NAUKRI_USERNAME and PASSWORD to .env, or run --setup.")
-            sys.exit(1)
-        client = NaukriLoginClient(username, password)
-        client.login()
-        print(f"  {Fore.GREEN}Logged in as {Fore.YELLOW}{username}{Style.RESET_ALL}")
+        print(f"  {Fore.GREEN}Logged in as {Fore.YELLOW}{client.username}{Style.RESET_ALL}")
 
     if tg_on and alerts.get("on_scheduler_start", True):
         alert_run_started("manual")
@@ -435,7 +431,7 @@ def run_agent(cfg: ConfigManager, db: AppliedJobsDB) -> dict:
         _print_pipeline_table(final_jobs)
     else:
         _section("AI filter skipped — no API key set")
-        print(f"  {Fore.YELLOW}Set OPENROUTER_API_KEY or OPEN_API_KEY in .env to enable scoring.{Style.RESET_ALL}")
+        print(f"  {Fore.YELLOW}Set OPENROUTER_API_KEY, OPEN_API_KEY or GEMINI_API_KEY in .env to enable scoring.{Style.RESET_ALL}")
         score_map = {}
         allow     = {j.job_id for j in jobs}
 
@@ -457,6 +453,15 @@ def run_agent(cfg: ConfigManager, db: AppliedJobsDB) -> dict:
 
     _section(f"applying to {len(allowed)} filtered jobs")
 
+    # Scoring can take minutes; don't start applying on a token that's about to expire.
+    if allowed and client.is_token_expired(buffer_seconds=300):
+        print(f"  {Fore.YELLOW}Session token near expiry, logging in again...{Style.RESET_ALL}")
+        try:
+            relogin(client, cfg)
+        except Exception as e:
+            print(f"  {Fore.RED}Re-login failed: {e}{Style.RESET_ALL}")
+
+    relogged = False
     for idx, job in enumerate(allowed, 1):
         meta   = score_map.get(job.job_id, {})
         score  = meta.get("ai_score")
@@ -478,8 +483,17 @@ def run_agent(cfg: ConfigManager, db: AppliedJobsDB) -> dict:
                 skip_ext += 1
                 continue
 
-            result     = jc.apply_job(job, mandatory_skills=mandatory,
-                                       optional_skills=optional, source="search")
+            try:
+                result = jc.apply_job(job, mandatory_skills=mandatory,
+                                      optional_skills=optional, source="search")
+            except NaukriAuthError:
+                if relogged:  # already re-logged once this run; don't loop on a dead account
+                    raise
+                print(f"  {Fore.YELLOW}           Session expired mid-run, logging in again...{Style.RESET_ALL}")
+                relogin(client, cfg)
+                relogged = True
+                result = jc.apply_job(job, mandatory_skills=mandatory,
+                                      optional_skills=optional, source="search")
             job_result = (result.get("jobs") or [{}])[0]
 
             if job_result.get("questionnaire"):

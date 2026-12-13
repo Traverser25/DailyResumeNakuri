@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import time
 import requests
 
 from src.utils.config_manager import ConfigManager
@@ -20,7 +21,7 @@ class JobFilterPipeline2:
     The AI scoring prompt injects the content of user_prompt.md as the
     CANDIDATE section, making the profile fully customisable.
 
-    The AI provider (OpenAI or OpenRouter), model, and key are resolved
+    The AI provider (OpenAI, OpenRouter or Gemini), model, and key are resolved
     through ConfigManager, so switching to a different model or provider
     requires only a config.json / .env change.
     """
@@ -48,6 +49,10 @@ class JobFilterPipeline2:
         "web developer - java technologies",
         "member of technical staff - mts",
     }
+
+    # AI call retries for transient failures (429 / 5xx / timeout / unparseable reply).
+    AI_ATTEMPTS    = 3
+    AI_RETRY_DELAY = 5   # seconds; grows linearly per attempt
 
     # Cheap regex pre-checks on description before hitting the AI.
     DESC_RED_FLAGS = {
@@ -322,11 +327,13 @@ class JobFilterPipeline2:
                 data = self.cache.get(jid) if jid else None
 
                 if not data:
-                    data = scores.get(str(idx), {"score": 0, "reason": "no response"})
-                    if not isinstance(data.get("score"), int):
-                        data = {"score": 0, "reason": "parse error"}
-                    if jid:
-                        self.cache[jid] = data
+                    data = scores.get(str(idx))
+                    if isinstance(data, dict) and isinstance(data.get("score"), int):
+                        if jid:
+                            self.cache[jid] = data
+                    else:
+                        # Don't cache failures: the job gets scored again on the next run.
+                        data = {"score": 0, "reason": "no AI response"}
 
                 job["ai_score"]  = data.get("score", 0)
                 job["ai_reason"] = data.get("reason", "")
@@ -408,36 +415,39 @@ Jobs:
 {job_block}
 """
 
-        # ── API call ─────────────────────────────────────────────────────────
-        try:
-            res = requests.post(
-                self.cfg.get_ai_url(),
-                headers=self.cfg.get_ai_headers(),
-                json={
-                    "model":       self.cfg.config["ai"]["model"],
-                    "messages":    [{"role": "user", "content": prompt}],
-                    "temperature": 0.2,
-                },
-                timeout=90,
-            )
+        # ── API call (retries transient failures: rate limits, overload, timeouts, bad JSON) ──
+        for attempt in range(1, self.AI_ATTEMPTS + 1):
+            try:
+                res = requests.post(
+                    self.cfg.get_ai_url(),
+                    headers=self.cfg.get_ai_headers(),
+                    json={
+                        "model":       self.cfg.config["ai"]["model"],
+                        "messages":    [{"role": "user", "content": prompt}],
+                        "temperature": 0.2,
+                    },
+                    timeout=90,
+                )
+                if res.status_code == 200:
+                    content = res.json()["choices"][0]["message"]["content"]
+                    content = re.sub(r"```json|```", "", content).strip()
+                    match   = re.search(r"\{.*\}", content, re.S)
+                    data    = json.loads(match.group(0)) if match else None
+                    if isinstance(data, dict):
+                        return data
+                    problem = f"AI PARSE ERROR — raw: {content[:200]}"
+                elif res.status_code == 429 or res.status_code >= 500:
+                    problem = f"AI HTTP {res.status_code}: {res.text[:200]}"
+                else:  # 400/401/403/404: bad key, model or request — retrying won't help
+                    print("AI HTTP ERROR:", res.status_code, res.text[:200])
+                    return {}
+            except (requests.RequestException, ValueError, KeyError, IndexError) as e:
+                problem = f"AI call error: {e}"
 
-            if res.status_code != 200:
-                print("AI HTTP ERROR:", res.status_code, res.text[:200])
-                return {}
-
-            content = res.json()["choices"][0]["message"]["content"]
-            content = re.sub(r"```json|```", "", content).strip()
-            match   = re.search(r"\{.*\}", content, re.S)
-            if not match:
-                print("AI PARSE ERROR — raw:", content[:300])
-                return {}
-
-            data = json.loads(match.group(0))
-            return data if isinstance(data, dict) else {}
-
-        except Exception as e:
-            print("AI call error:", e)
-            return {}
+            print(f"{problem} (attempt {attempt}/{self.AI_ATTEMPTS})")
+            if attempt < self.AI_ATTEMPTS:
+                time.sleep(self.AI_RETRY_DELAY * attempt)
+        return {}
 
     # =========================================================
     # RANK

@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from dotenv import load_dotenv
 
-from src.client.naukri_client import NaukriLoginClient
+from src.client.session_manager import get_client
 from src.utils.config_manager import ConfigManager
 from cron.telegram_alert import alert_profile_updated, alert_error
 
@@ -54,19 +54,13 @@ def run_profile_update(cfg: ConfigManager | None = None) -> bool:
     config  = cfg.config
     profile = config.get("profile", {})
 
-    username    = os.getenv("USERNAME", "")
-    password    = os.getenv("PASSWORD", "")
     resume_path = profile.get("resume_path", "").strip()
 
-    if not username or not password:
-        logger.error("USERNAME or PASSWORD not set in environment")
-        alert_error("Profile updater: credentials missing")
-        return False
-
     try:
-        client = NaukriLoginClient(username, password)
-        client.login()
-        logger.info("Profile updater: logged in as %s", username)
+        # Reuses the stored session when it still works; otherwise logs in with
+        # NAUKRI_USERNAME / PASSWORD. (Plain USERNAME is the OS user on Windows.)
+        client, how = get_client(cfg)
+        logger.info("Profile updater: %s", "resumed stored session" if how == "resumed" else "logged in")
 
         # Always bump the headline — cheap and effective
         headline = _build_headline(profile)
