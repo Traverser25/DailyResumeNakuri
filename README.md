@@ -314,6 +314,14 @@ Before opening a PR, run the tests first:
 pytest tests/ -v
 ```
 
+### Contributors
+
+Thanks to everyone who has helped keep NopeRi working.
+
+<a href="https://github.com/Traverser25/NopeRi/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=Traverser25/NopeRi" alt="NopeRi contributors" />
+</a>
+
 ## ⚠️ IP and Hosting Notes
 
 Naukri fingerprints IPs. Sessions are IP-bound — changing IP mid-session invalidates the login.
