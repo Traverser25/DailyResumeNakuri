@@ -337,3 +337,7 @@ Naukri fingerprints IPs. Sessions are IP-bound — changing IP mid-session inval
 ## 📋 Disclaimer
 
 This project automates your own Naukri account for personal use. Use it responsibly and in accordance with [Naukri's Terms of Service](https://www.naukri.com/termsAndConditions). Not affiliated with Naukri / InfoEdge India Ltd.
+
+## 📄 License
+
+[MIT](LICENSE). Free to use, modify and share; keep the copyright notice.
